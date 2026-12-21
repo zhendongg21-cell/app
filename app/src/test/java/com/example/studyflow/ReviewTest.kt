@@ -62,7 +62,7 @@ class ReviewTest {
         val mistake = Mistake(courseId = course.id, topic = topic.name, question = card.task, at = day)
         val attempt = PracticeAttempt(courseId = course.id, topic = topic.name, questionId = mistake.id, answer = "队列",
             outcome = "supported", consulted = false, feedback = "正确", quote = material.text, at = day)
-        val preference = TopicPreference("preference", course.id, topic.name, 2, 1)
+        val preference = TopicPreference("preference", course.id, topic.name, 2, 1, checked = true)
         val saved = data.copy(mistakes = listOf(mistake), practice = listOf(attempt), topicPreferences = listOf(preference))
         assertEquals(saved, StateCodec.decode(StateCodec.encode(saved)))
         val operations = WorkspaceSync().prepare(saved)
@@ -72,6 +72,19 @@ class ReviewTest {
         })
         val received = WorkspaceSync().pull(StudyData(), JSONObject().put("cursor", changes.length()).put("changes", changes))
         assertEquals(saved, received)
+    }
+
+    @Test fun checkedTopicsAreTrackedAndOlderPreferencesStillLoad() {
+        val preference = TopicPreference("preference", course.id, topic.name, 2, 1, checked = true)
+        val checked = data.copy(topicPreferences = listOf(preference))
+        assertTrue(Review.isChecked(checked, course.id, "队列"))
+        assertFalse(Review.isChecked(checked, course.id, "树"))
+        assertFalse(Review.isChecked(checked, "other", "队列"))
+        assertEquals(checked, StateCodec.decode(StateCodec.encode(checked)))
+
+        val older = JSONObject(StateCodec.encode(checked))
+        older.getJSONArray("topicPreferences").getJSONObject(0).remove("checked")
+        assertEquals(listOf(preference.copy(checked = false)), StateCodec.decode(older.toString()).topicPreferences)
     }
 
     @Test fun replanningPreservesHistoryAndSchedulesDueTopicsWithinTheOriginalWindow() {

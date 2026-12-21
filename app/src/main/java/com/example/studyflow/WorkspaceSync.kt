@@ -137,7 +137,8 @@ internal class WorkspaceSync(raw: JSONObject = JSONObject()) {
 private val reviewCollections = mapOf("mistake" to "mistakes", "review" to "practice", "topic_preference" to "topicPreferences",
     "plan" to "plans", "plan_session" to "planSessions", "tutoring" to "tutoring",
     "knowledge_schedule" to "spacedRepetition", "study_outline" to "studyOutline",
-    "learning_issue" to "learningIssues", "topic_progress" to "topicProgress")
+    "learning_issue" to "learningIssues", "topic_progress" to "topicProgress",
+    "review_plan" to "reviewPlans", "review_session" to "reviewSessions", "topic_insight" to "topicInsights")
 private val STUDY_ENTITIES = setOf("course", "material", "note", "learning_card", "attempt", "event", "draft", "attachment") + reviewCollections.keys
 internal fun StudyData.syncValue(key: EntityKey): String = entities(this)[key]?.toString(2) ?: "已删除"
 private fun key(json: JSONObject) = EntityKey(json.getString("kind"), json.getString("entity_id"))

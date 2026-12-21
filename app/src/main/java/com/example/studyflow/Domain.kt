@@ -66,7 +66,10 @@ data class StudyData(
     val spacedRepetition: List<KnowledgeSchedule> = emptyList(),
     val studyOutline: List<StudyOutline> = emptyList(),
     val learningIssues: List<LearningIssue> = emptyList(),
-    val topicProgress: List<TopicProgress> = emptyList()
+    val topicProgress: List<TopicProgress> = emptyList(),
+    val reviewPlans: List<ReviewPlan> = emptyList(),
+    val reviewSessions: List<ReviewSession> = emptyList(),
+    val topicInsights: List<TopicInsight> = emptyList()
 )
 data class AiSettings(
     val endpoint: String = "https://dashscope.aliyuncs.com/compatible-mode/v1",

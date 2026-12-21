@@ -55,6 +55,12 @@ internal object TongjiCatalog {
             topicPreferences = cleaned.topicPreferences.map { it.copy(courseId = course(it.courseId)) },
             plans = cleaned.plans,
             planSessions = cleaned.planSessions,
+            reviewPlans = cleaned.reviewPlans.map { it.copy(id = course(it.id), courseId = course(it.courseId)) },
+            reviewSessions = cleaned.reviewSessions.map { it.copy(planId = course(it.planId), courseId = course(it.courseId)) },
+            topicInsights = cleaned.topicInsights.map {
+                val id = course(it.courseId)
+                it.copy(id = fingerprint("insight:$id:${Review.key(it.topic)}"), courseId = id)
+            },
             studyOutline = cleaned.studyOutline.map { it.copy(courseId = course(it.courseId)) },
             learningIssues = cleaned.learningIssues.map { it.copy(courseId = course(it.courseId)) },
             topicProgress = cleaned.topicProgress.map { it.copy(courseId = course(it.courseId)) },

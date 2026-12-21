@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,11 +58,31 @@ internal val mainDestinations = setOf("学习", "我的课程", "资料", "资�
     }
 }
 
+/** 首页模式切换：前期学习 / 复习。学习首页与复习首页共用，两种模式一键无缝切换。 */
+@Composable internal fun StudyModeSwitch(vm: StudyModel, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ModeButton("前期学习", StudySymbol.Book, vm.studyMode == "前期学习", Modifier.weight(1f)) { vm.switchStudyMode("前期学习") }
+        ModeButton("复习", StudySymbol.Review, vm.studyMode == "复习", Modifier.weight(1f)) { vm.switchStudyMode("复习") }
+    }
+}
+
+@Composable private fun ModeButton(label: String, symbol: StudySymbol, active: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val state = modifier.semantics { selected = active }
+    val content: @Composable RowScope.() -> Unit = {
+        StudyIcon(symbol)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+    }
+    if (active) StudyButton(onClick = onClick, modifier = state, content = content)
+    else StudyOutlinedButton(onClick = onClick, modifier = state, content = content)
+}
+
 @Composable internal fun DashboardScreen(vm: StudyModel, onCapture: () -> Unit) {
     val data = vm.data
     val recent = data.materials.find { it.id == data.selected && !it.archived }
         ?: data.materials.filter { !it.archived && it.knowledge.isNotBlank() }.maxByOrNull { it.updated }
     LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        item { StudyModeSwitch(vm) }
         item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ProgressTile("已完成知识点", "${data.topicProgress.size}", Modifier.weight(1f))
             ProgressTile("还需练习", "${Evidence.pending(data.cards).size}", Modifier.weight(1f), true)

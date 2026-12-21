@@ -155,6 +155,10 @@ class StudyModel(application: Application) : AndroidViewModel(application) {
     /** 从资料收集卡片进入归纳进程页，仅查看原文核对。 */
     internal fun openOriginalProcess(cardId: String) { selectedKnowledgeCardId = cardId; page = "归纳进程" }
     internal fun openCourseReview(courseId: String, tab: String) { reviewCourseId = courseId; page = tab }
+    /** 首页两种模式：前期学习 / 复习。由当前页面推导，首页切换按钮的高亮始终与所在页面一致。 */
+    internal val studyMode: String get() = if (page in reviewModePages) "复习" else "前期学习"
+    /** 首页两个模式按钮的切换：前期学习回到学习首页，复习进入复习首页。 */
+    internal fun switchStudyMode(mode: String) { page = if (mode == "复习") "复习" else "学习" }
     var activeCard by mutableStateOf("")
     var captureCourse: String = ""
     var captureChapter: String = ""
@@ -329,6 +333,9 @@ class StudyModel(application: Application) : AndroidViewModel(application) {
                 it.studyOutline.any { entry -> data.studyOutline.none { record -> record.id == entry.id } } ||
                 it.learningIssues.any { issue -> data.learningIssues.none { record -> record.id == issue.id } } ||
                 it.topicProgress.any { progress -> data.topicProgress.none { record -> record.id == progress.id } } ||
+                it.reviewPlans.any { plan -> data.reviewPlans.none { record -> record.id == plan.id } } ||
+                it.reviewSessions.any { session -> data.reviewSessions.none { record -> record.id == session.id } } ||
+                it.topicInsights.any { insight -> data.topicInsights.none { record -> record.id == insight.id } } ||
                 (data.draft.isBlank() && it.draft.isNotBlank())
         }
     }
@@ -361,7 +368,10 @@ class StudyModel(application: Application) : AndroidViewModel(application) {
             spacedRepetition = (current.spacedRepetition + guest.spacedRepetition).distinctBy(KnowledgeSchedule::id),
             studyOutline = (current.studyOutline + guest.studyOutline).distinctBy(StudyOutline::id),
             learningIssues = (current.learningIssues + guest.learningIssues).distinctBy(LearningIssue::id),
-            topicProgress = (current.topicProgress + guest.topicProgress).distinctBy(TopicProgress::id)
+            topicProgress = (current.topicProgress + guest.topicProgress).distinctBy(TopicProgress::id),
+            reviewPlans = (current.reviewPlans + guest.reviewPlans).distinctBy(ReviewPlan::id),
+            reviewSessions = (current.reviewSessions + guest.reviewSessions).distinctBy(ReviewSession::id),
+            topicInsights = (current.topicInsights + guest.topicInsights).distinctBy(TopicInsight::id)
         ) }
         draft = data.draft
         guestPreview = null
@@ -865,8 +875,71 @@ class StudyModel(application: Application) : AndroidViewModel(application) {
     internal fun setTopicPreference(topic: Topic, importance: Int, weakness: Int) = launch {
         require(importance in 0..2 && weakness in 0..2)
         val id = fingerprint("${topic.courseId}:${Review.key(topic.name)}")
-        val item = TopicPreference(id, topic.courseId, topic.name, importance, weakness)
-        update { data -> data.copy(topicPreferences = data.topicPreferences.filterNot { it.id == id } + item) }
+        update { data ->
+            val checked = data.topicPreferences.firstOrNull { it.id == id }?.checked ?: false
+            val item = TopicPreference(id, topic.courseId, topic.name, importance, weakness, checked)
+            data.copy(topicPreferences = data.topicPreferences.filterNot { it.id == id } + item)
+        }
+    }
+
+    /** 复习页“掌握度”页签的逐知识点核对：保留已有重要度与自评，只切换核对状态。 */
+    internal fun setTopicChecked(topic: Topic, checked: Boolean) = launch {
+        val id = fingerprint("${topic.courseId}:${Review.key(topic.name)}")
+        update { data ->
+            val saved = data.topicPreferences.firstOrNull { it.id == id }
+            val item = TopicPreference(id, topic.courseId, topic.name, saved?.importance ?: 0, saved?.weakness ?: 0, checked)
+            data.copy(topicPreferences = data.topicPreferences.filterNot { it.id == id } + item)
+        }
+    }
+
+    /** 生成独立的复习规划：按到期、错题、自评薄弱与章节重要度安排每天的复习任务。 */
+    internal fun generateReviewPlan(courseId: String, goal: String, minutes: Int, days: Int) = launch("正在生成复习规划") {
+        val trimmed = goal.trim()
+        ReviewPlanner.requireValid(trimmed, minutes, days)
+        require(Review.topics(data, courseId).isNotEmpty()) { "这门课程还没有可复习的知识点，请先关联资料或添加错题。" }
+        val today = java.time.LocalDate.now()
+        update { current ->
+            val plan = ReviewPlan(courseId, courseId, trimmed, minutes, days, today.toEpochDay())
+            val sessions = ReviewPlanner.build(current, plan, today)
+            current.copy(
+                reviewPlans = current.reviewPlans.filterNot { it.id == courseId } + plan,
+                reviewSessions = current.reviewSessions.filterNot { it.planId == courseId } + sessions
+            )
+        }
+        inform("复习规划已生成。")
+    }
+
+    /** 复习规划页里手动确认/撤销一个复习任务的完成状态。 */
+    internal fun setReviewSessionDone(id: String, done: Boolean) = launch {
+        update { data -> data.copy(reviewSessions = data.reviewSessions.map {
+            if (it.id == id) it.copy(completedAt = if (done) System.currentTimeMillis() else null) else it
+        }) }
+    }
+
+    /**
+     * F3–F5：AI 根据已有作答证据复核是否真熟悉。
+     * 熟悉时生成简化摘要（F4），未掌握时生成在原文基础上扩展的详细材料（F5）。
+     */
+    internal fun judgeTopic(topic: Topic) = launch("正在判断是否真熟悉") {
+        require(canUseModel) { "还没有可用的模型服务，请先登录或配置 API Key。" }
+        require(Review.isChecked(data, topic.courseId, topic.name)) { "请先勾选核对这个知识点，再让 AI 判断。" }
+        val original = Review.topicSource(data, topic)
+        require(original.isNotBlank()) { "这个知识点还没有可用的原文材料，无法让 AI 复核。" }
+        val evidence = Review.evidence(data, topic)
+        val result = AliyunAi.json(request(
+            TopicInsightProtocol.PROMPT,
+            JSONObject().put("course", data.courses.firstOrNull { it.id == topic.courseId }?.name.orEmpty())
+                .put("topic", topic.name)
+                .put("source", original.take(TopicInsightProtocol.MAX_SOURCE))
+                .put("evidence", evidence.json()).toString(),
+            maxTokens = 4000
+        ))
+        val judgment = TopicInsightProtocol.parse(result)
+        val id = fingerprint("insight:${topic.courseId}:${Review.key(topic.name)}")
+        val insight = TopicInsight(id, topic.courseId, topic.name, judgment.familiar, judgment.reason,
+            judgment.summary, judgment.detail, fingerprint(original))
+        update { current -> current.copy(topicInsights = current.topicInsights.filterNot { it.id == id } + insight) }
+        inform(if (judgment.familiar) "AI 判断为已熟悉，已生成简化摘要。" else "AI 判断为尚未真正掌握，已生成详细材料。")
     }
     internal fun savePlan(courseId: String, goal: String, minutes: Int, days: Int, startToday: Boolean) =
         generateLearningPlan(courseId, goal, minutes, days, "全部资料")

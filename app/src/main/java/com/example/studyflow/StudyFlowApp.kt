@@ -7,6 +7,11 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +46,8 @@ import java.util.Date
 import java.util.Locale
 
 internal val reviewTabs = listOf("错题本", "掌握度", "复习出题")
+/** 首页“复习”模式覆盖的页面：复习首页、复习记录、错题总览与课程复习三个页签。 */
+internal val reviewModePages = setOf("复习", "复习记录", "复习规划", "错题总览", "错题本", "掌握度", "复习出题")
 private fun date(time: Long) = SimpleDateFormat("MM月dd日 HH:mm", Locale.CHINA).format(Date(time))
 internal fun simpleStatus(value: String): String = when (value) {
     "已撤销" -> "已删"
@@ -146,6 +153,7 @@ fun StudyFlowApp(vm: StudyModel) {
                 vm.page == "错题总览" -> "错题本"
                 vm.page == "课程详情" -> "课程学习"
                 vm.page == "复习" || vm.page == "复习记录" -> "复习"
+                vm.page == "复习规划" -> "复习规划"
                 vm.page == "我的" -> "我的"
                 vm.page == "设置" -> "设置"
                 vm.page == "模型设置" -> "模型设置"
@@ -188,7 +196,7 @@ fun StudyFlowApp(vm: StudyModel) {
                             val selected = vm.page == page ||
                                 (page == "资料" && vm.page in setOf("材料", "资料收集", "归纳进程")) ||
                                 (page == "我的课程" && vm.page in setOf("课程详情", "课程来源", "课程目录", "入口", "计划总览")) ||
-                                (page == "学习" && vm.page in setOf("复习", "复习记录") + reviewTabs) ||
+                                (page == "学习" && vm.page in setOf("复习", "复习记录", "复习规划") + reviewTabs) ||
                                 (page == "我的" && vm.page in setOf("设置", "模型设置", "记录", "历史记录"))
                             NavigationBarItem(selected = selected,
                                 onClick = {
@@ -258,11 +266,19 @@ fun StudyFlowApp(vm: StudyModel) {
                     vm.page == "课程目录" -> TongjiCourseScreen(vm) { course, chapter -> draftCourse = course; draftChapter = chapter; vm.wholeCourseCapture = false; captureSheet = true }
                     vm.page in setOf("错题本", "掌握度", "复习出题", "学习计划") -> CourseReviewScreen(vm, vm.reviewCourseId, vm.page)
                     vm.page == "记录" || vm.page == "历史记录" -> RecordsScreen(vm, { deleting = it })
-                    vm.page == "复习" -> ReviewHomeScreen(vm, { id, answer -> vm.verify(id, answer) }, { source = "本次支持时的原文快照" to it }, { reference = it })
-                    vm.page == "复习记录" -> ReviewScreen(vm, { id, answer -> vm.verify(id, answer) }, { source = "本次支持时的原文快照" to it }, { reference = it })
-                    vm.page == "学习" -> DashboardScreen(vm) {
-                        draftCourse = ""; draftChapter = ""; vm.returnToChapterAfterCapture = false; vm.captureKnowledge = ""; vm.wholeCourseCapture = false; captureSheet = true
+                    vm.page == "学习" || vm.page == "复习" -> AnimatedContent(
+                        targetState = vm.studyMode,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                        label = "studyMode"
+                    ) { mode ->
+                        if (mode == "复习") ReviewHomeScreen(vm, { id, answer -> vm.verify(id, answer) }, { source = "本次支持时的原文快照" to it }, { reference = it })
+                        else DashboardScreen(vm) {
+                            draftCourse = ""; draftChapter = ""; vm.returnToChapterAfterCapture = false; vm.captureKnowledge = ""; vm.wholeCourseCapture = false; captureSheet = true
+                        }
                     }
+                    vm.page == "复习记录" -> ReviewScreen(vm, { id, answer -> vm.verify(id, answer) }, { source = "本次支持时的原文快照" to it }, { reference = it })
+                    vm.page == "复习规划" -> ReviewPlanScreen(vm)
                     vm.page == "材料" -> run {
                         val m = vm.material
                         if (m == null) {
@@ -874,6 +890,8 @@ fun StudyFlowApp(vm: StudyModel) {
 @Composable private fun ReviewHomeScreen(vm: StudyModel, verify: (String, String) -> Unit, source: (String) -> Unit, showSource: (SourceRef) -> Unit) {
     val pending = Evidence.pending(vm.data.cards)
     LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { StudyModeSwitch(vm) }
+        item { DesignLink("复习规划", "按到期、错题与自评安排每天的复习", StudySymbol.History) { vm.page = "复习规划" } }
         item {
             StudyInfoCard(Modifier.fillMaxWidth(), featured = true) {
                 Text("让知识，再熟悉一点", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)

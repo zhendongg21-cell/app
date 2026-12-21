@@ -72,7 +72,8 @@ object StateCodec {
             .put("outcome", item.outcome).put("consulted", item.consulted).put("feedback", item.feedback)
             .put("quote", item.quote).put("at", item.at) })
         put("topicPreferences", d.topicPreferences.json { item -> JSONObject().put("id", item.id).put("course", item.courseId)
-            .put("topic", item.topic).put("importance", item.importance).put("weakness", item.weakness) })
+            .put("topic", item.topic).put("importance", item.importance).put("weakness", item.weakness)
+            .put("checked", item.checked) })
         put("plans", d.plans.json { item -> JSONObject().put("id", item.id).put("goal", item.goal)
             .put("minutes", item.minutes).put("days", item.days).put("start", item.start).put("scope", item.scope).apply {
                 if (item.seedLevel > 0) put("seedLevel", item.seedLevel)
@@ -81,6 +82,9 @@ object StateCodec {
         put("planSessions", d.planSessions.json { item -> JSONObject().put("id", item.id).put("course", item.courseId)
             .put("topic", item.topic).put("date", item.date).put("minutes", item.minutes).put("reason", item.reason)
             .put("completedAt", item.completedAt ?: JSONObject.NULL).put("topicId", item.topicId) })
+        put("reviewPlans", d.reviewPlans.json(ReviewPlanCodec::plan))
+        put("reviewSessions", d.reviewSessions.json(ReviewPlanCodec::session))
+        put("topicInsights", d.topicInsights.json(TopicInsightCodec::encode))
         put("interruptions", d.interruptions.takeLast(50).json { item -> JSONObject().put("id", item.id)
             .put("at", item.at).put("response", item.response.name).put("signals", JSONArray(item.signals.map { it.name })) })
         put("tutoring", d.tutoring.json(TutoringProtocol::encode))
@@ -143,7 +147,8 @@ object StateCodec {
                 feedback = item.optString("feedback"), quote = item.optString("quote"), at = item.getLong("at")
             ) }.orEmpty(),
             topicPreferences = j.optJSONArray("topicPreferences")?.readItems { item -> TopicPreference(
-                item.getString("id"), item.getString("course"), item.getString("topic"), item.optInt("importance"), item.optInt("weakness")
+                item.getString("id"), item.getString("course"), item.getString("topic"), item.optInt("importance"), item.optInt("weakness"),
+                item.optBoolean("checked")
             ) }.orEmpty(),
             plans = j.optJSONArray("plans")?.readItems { item -> StudyPlan(
                 item.getString("id"), item.getString("goal"), item.getInt("minutes"), item.getInt("days"), item.getLong("start"),
@@ -153,6 +158,9 @@ object StateCodec {
                 item.getString("id"), item.getString("course"), item.getString("topic"), item.getLong("date"),
                 item.getInt("minutes"), item.getString("reason"), if (item.isNull("completedAt")) null else item.getLong("completedAt"), item.optString("topicId")
             ) }.orEmpty(),
+            reviewPlans = j.optJSONArray("reviewPlans")?.readItems(ReviewPlanCodec::plan).orEmpty(),
+            reviewSessions = j.optJSONArray("reviewSessions")?.readItems(ReviewPlanCodec::session).orEmpty(),
+            topicInsights = j.optJSONArray("topicInsights")?.readItems(TopicInsightCodec::decode).orEmpty(),
             interruptions = j.optJSONArray("interruptions")?.readItems { item ->
                 val signals = item.getJSONArray("signals")
                 InterruptionRecord(item.getString("id"), item.getLong("at"),

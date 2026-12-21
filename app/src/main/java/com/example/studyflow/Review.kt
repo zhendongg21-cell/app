@@ -1,5 +1,6 @@
 package com.example.studyflow
 
+import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.max
 
@@ -35,7 +36,7 @@ data class PracticeAttempt(
 
 data class TopicPreference(
     val id: String, val courseId: String, val topic: String,
-    val importance: Int = 0, val weakness: Int = 0
+    val importance: Int = 0, val weakness: Int = 0, val checked: Boolean = false
 )
 
 data class StudyPlan(
@@ -61,6 +62,28 @@ data class PlanSession(
 )
 
 internal data class Topic(val name: String, val chapter: String, val courseId: String)
+
+private data class VerificationRecord(
+    val at: Long, val verdict: String, val independent: Boolean, val answer: String, val feedback: String
+)
+
+/** 供 F3 的 AI 复核使用的已有作答证据汇总。 */
+internal data class TopicEvidence(
+    val userChecked: Boolean,
+    val independentPassed: Int,
+    val hintedPassed: Int,
+    val failed: Int,
+    val uncertain: Int,
+    val mistakes: Int,
+    val latestPassIndependent: Boolean?,
+    val latestAnswer: String,
+    val latestFeedback: String
+) {
+    fun json() = JSONObject().put("userChecked", userChecked).put("independentPassed", independentPassed)
+        .put("hintedPassed", hintedPassed).put("failed", failed).put("uncertain", uncertain)
+        .put("mistakes", mistakes).put("latestPassIndependent", latestPassIndependent ?: JSONObject.NULL)
+        .put("latestAnswer", latestAnswer).put("latestFeedback", latestFeedback)
+}
 internal data class Mastery(val verified: Int, val wrong: Int, val practiced: Int, val dueAt: Long?, val reason: String) {
     val status: String get() = when {
         wrong > 0 && verified == 0 -> "待巩固"
@@ -84,6 +107,54 @@ internal object Review {
             .map { Topic(it.knowledge.trim(), it.chapter, courseId) }
         val fromMistakes = mistakes(data, courseId).map { Topic(it.topic, "", courseId) }
         return (tagged + fromMistakes).filter { it.name.isNotBlank() }.distinctBy { key(it.name) }
+    }
+
+    /** 用户是否已在复习页逐知识点核对过该知识点。 */
+    fun isChecked(data: StudyData, courseId: String, topic: String): Boolean =
+        data.topicPreferences.any { it.courseId == courseId && key(it.topic) == key(topic) && it.checked }
+
+    /** 该知识点本地原文：仅取同一课程、同一知识点的材料正文，用于 AI 复核与过期检测。 */
+    fun topicSource(data: StudyData, topic: Topic): String =
+        data.materials.filter { it.courseId == topic.courseId && key(it.knowledge) == key(topic.name) && it.text.isNotBlank() }
+            .sortedBy(Material::id)
+            .joinToString("\n\n") { "【${it.title.ifBlank { it.knowledge }}】\n${it.text}" }
+
+    fun insight(data: StudyData, courseId: String, topic: String): TopicInsight? =
+        data.topicInsights.firstOrNull { it.courseId == courseId && key(it.topic) == key(topic) }
+
+    /** 汇总学习卡与复习练习里已有的验证记录；看过提示、参考答案或自评不算独立通过。 */
+    fun evidence(data: StudyData, topic: Topic): TopicEvidence {
+        val materialIds = data.materials.filter { it.courseId == topic.courseId && key(it.knowledge) == key(topic.name) }
+            .map(Material::id).toSet()
+        val records = mutableListOf<VerificationRecord>()
+        data.cards.filter { !it.revoked && it.courseId == topic.courseId && it.materialId in materialIds }.forEach { card ->
+            card.attempts.forEach { attempt ->
+                records += VerificationRecord(attempt.at, attempt.verdict,
+                    attempt.verdict == "supported" && !attempt.consultedAnswer && !attempt.assisted,
+                    attempt.answer, attempt.feedback)
+            }
+        }
+        data.practice.filter { it.courseId == topic.courseId && key(it.topic) == key(topic.name) }
+            .filter { it.outcome in setOf("supported", "retry", "uncertain") }
+            .forEach { attempt ->
+                records += VerificationRecord(attempt.at, attempt.outcome,
+                    attempt.outcome == "supported" && !attempt.consulted,
+                    attempt.answer, attempt.feedback)
+            }
+        val sorted = records.sortedBy { it.at }
+        val latestPass = sorted.lastOrNull { it.verdict == "supported" }
+        val last = sorted.lastOrNull()
+        return TopicEvidence(
+            userChecked = isChecked(data, topic.courseId, topic.name),
+            independentPassed = sorted.count { it.verdict == "supported" && it.independent },
+            hintedPassed = sorted.count { it.verdict == "supported" && !it.independent },
+            failed = sorted.count { it.verdict == "retry" },
+            uncertain = sorted.count { it.verdict == "uncertain" },
+            mistakes = mistakes(data, topic.courseId).count { key(it.topic) == key(topic.name) },
+            latestPassIndependent = latestPass?.independent,
+            latestAnswer = last?.answer.orEmpty().take(800),
+            latestFeedback = last?.feedback.orEmpty().take(800)
+        )
     }
 
     fun mistakes(data: StudyData, courseId: String, includeRevoked: Boolean = false): List<Mistake> {

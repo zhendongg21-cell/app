@@ -5,10 +5,12 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
@@ -87,14 +89,35 @@ internal fun CourseReviewScreen(vm: StudyModel, courseId: String, tab: String) {
             }
             "掌握度" -> {
                 if (topics.isEmpty()) item { Text("先为课程材料关联知识点，或在错题本添加知识点。") }
-                items(topics, key = { Review.key(it.name) }) { topic ->
-                    val material = data.materials.firstOrNull { it.courseId == courseId && it.knowledge == topic.name }
-                    val done = material?.let { DailyLearning.done(data, courseId, DailyLearning.topicId(it)) } == true
-                    ElevatedCard {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(topic.name, style = MaterialTheme.typography.titleMedium)
-                            Text(if (done) "已完成" else "待学习")
-                            StudyTextButton(onClick = { preference = topic }) { Text("设置重要度与自评") }
+                topics.groupBy { it.chapter.ifBlank { "未分章" } }.forEach { (chapter, chapterTopics) ->
+                    item(key = "chapter:$chapter") {
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(chapter, style = MaterialTheme.typography.titleMedium)
+                            Text("已核对 ${chapterTopics.count { Review.isChecked(data, courseId, it.name) }}/${chapterTopics.size}",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    items(chapterTopics, key = { "topic:${Review.key(it.name)}" }) { topic ->
+                        val material = data.materials.firstOrNull { it.courseId == courseId && it.knowledge == topic.name }
+                        val done = material?.let { DailyLearning.done(data, courseId, DailyLearning.topicId(it)) } == true
+                        val checked = Review.isChecked(data, courseId, topic.name)
+                        val original = remember(data, courseId, topic.name) { Review.topicSource(data, topic) }
+                        val insight = Review.insight(data, courseId, topic.name)
+                        val fresh = insight?.takeIf { it.sourceHash == fingerprint(original) }
+                        val mastered = checked && fresh?.familiar == true
+                        ElevatedCard {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(topic.name, style = MaterialTheme.typography.titleMedium)
+                                        Text(if (done) "已完成" else "待学习")
+                                    }
+                                    FilterChip(checked, { vm.setTopicChecked(topic, !checked) }, { Text(if (checked) "已核对" else "核对") })
+                                }
+                                StudyTextButton(onClick = { preference = topic }) { Text("设置重要度与自评") }
+                                TopicInsightSection(vm, topic, insight, fresh, checked, mastered, original)
+                            }
                         }
                     }
                 }
@@ -140,6 +163,46 @@ internal fun CourseReviewScreen(vm: StudyModel, courseId: String, tab: String) {
             text = { Text(quote.ifBlank { "请打开材料查看原文。" }, Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) },
             confirmButton = { if (material != null) TextButton(onClick = { source = null; vm.select(id) }) { Text("打开材料") } },
             dismissButton = { TextButton(onClick = { source = null }) { Text("关闭") } })
+    }
+}
+
+@Composable
+private fun TopicInsightSection(
+    vm: StudyModel, topic: Topic, insight: TopicInsight?, fresh: TopicInsight?,
+    checked: Boolean, mastered: Boolean, original: String
+) {
+    when {
+        !checked -> Text("先勾选「核对」，再由 AI 根据已有作答判断是否真熟悉。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        original.isBlank() -> Text("这个知识点还没有可用的原文材料，无法让 AI 复核。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        !vm.canUseModel -> Text("配置模型服务后，可以让 AI 复核是否真熟悉。",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> StudyOutlinedButton(enabled = vm.busy.isBlank(), onClick = { vm.judgeTopic(topic) }) {
+            Text(if (insight != null) "重新让 AI 复核" else "AI 判断是否真熟悉")
+        }
+    }
+    if (fresh != null) {
+        if (mastered) {
+            Text("双方确认掌握 · 仅显示简化摘要", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary)
+            SelectionContainer { Text(fresh.summary, style = MaterialTheme.typography.bodyLarge) }
+        } else {
+            Text(when {
+                checked && !fresh.familiar -> "AI 判断尚未真正掌握 · 详细扩展材料"
+                !checked && fresh.familiar -> "AI 认为熟悉，待你核对 · 当前显示详细材料"
+                else -> "尚未双方确认掌握 · 详细扩展材料"
+            }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+            SelectionContainer { Text(fresh.detail, style = MaterialTheme.typography.bodyLarge) }
+            if (original.isNotBlank()) StudyFold("原文", "在原文基础上扩展") {
+                SelectionContainer { Text(original.take(4000), style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        Text("AI 判断依据：${fresh.reason}", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else if (insight != null) {
+        Text("原文材料已更新，请重新让 AI 复核。", style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error)
     }
 }
 

@@ -84,6 +84,18 @@ class DesignNavigationTest {
         directory.deleteRecursively()
     }
 
+    @Test fun studyModeSwitchTogglesHomeAndReviewWithoutReload() {
+        launch()
+        rule.onNode(hasText("复习") and hasClickAction()).performClick()
+        rule.waitUntil(5_000) { vm.page == "复习" }
+        rule.waitForIdle()
+        rule.onNodeWithText("让知识，再熟悉一点").assertExists()
+        rule.onNode(hasText("前期学习") and hasClickAction()).performClick()
+        rule.waitUntil(5_000) { vm.page == "学习" }
+        rule.waitForIdle()
+        rule.onNodeWithText("继续学习").assertExists()
+    }
+
     @Test fun fiveDestinationsAndContinueUseExistingRecords() {
         launch()
         rule.onNodeWithText("继续学习").performScrollTo().performClick()
