@@ -70,11 +70,30 @@ import java.time.LocalDate
                 "course" -> {
                     item {
                         StudyInfoCard(Modifier.fillMaxWidth(), onClick = vm::openCatalogChapters, featured = true) {
-                            Text("高等数学", style = MaterialTheme.typography.titleLarge)
+                            Text("课程", style = MaterialTheme.typography.titleLarge)
                             Text("同济大学数学系 · 第七版 · 上册与下册", style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("点击进入课程目录", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    // D2：仅目录模式提供章节范围勾选。
+                    if (vm.catalogOnly) {
+                        item {
+                            var expanded by remember { mutableStateOf(false) }
+                            StudyOutlinedButton(onClick = { expanded = !expanded }) { Text("选择目录范围（${if (vm.selectedCatalogChapters.isEmpty()) "全部" else "${vm.selectedCatalogChapters.size} 章"}）") }
+                            if (expanded) Column {
+                                TongjiCatalog.chapters.forEach { ch ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(checked = vm.selectedCatalogChapters.isEmpty() || ch.id in vm.selectedCatalogChapters, onCheckedChange = { checked ->
+                                            val current = if (vm.selectedCatalogChapters.isEmpty()) TongjiCatalog.chapters.map { it.id }.toSet() else vm.selectedCatalogChapters
+                                            vm.selectedCatalogChapters = if (checked) current + ch.id else current - ch.id
+                                        })
+                                        Text("${ch.volume} · ${ch.title}")
+                                    }
+                                }
+                                StudyTextButton(onClick = { vm.selectedCatalogChapters = emptySet() }) { Text("恢复全部") }
+                            }
                         }
                     }
                 }
@@ -84,7 +103,7 @@ import java.time.LocalDate
                             OutlinedTextField(query, { query = it }, label = { Text("搜索知识点") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true)
                         }
-                    } else {
+                    } else if (!vm.catalogOnly) {
                         item {
                             StudyInfoCard(Modifier.fillMaxWidth(), onClick = vm::openCollectionLibrary, featured = true) {
                                 Text("资料收集", style = MaterialTheme.typography.titleLarge)
@@ -221,15 +240,30 @@ import java.time.LocalDate
             }
             HorizontalDivider()
             // 选择学习方式放在最下面：只保留“联网搜索知识点”和“使用已有资料”。
-            Text("选择学习方式", style = MaterialTheme.typography.titleLarge)
-            StudyButton(enabled = vm.busy.isBlank(), onClick = { selected = null; vm.searchPoint(point) }) { Text("联网搜索这个知识点") }
-            StudyFold("使用已有资料",
-                if (existing.isEmpty()) "没有可用的已有资料" else "从已有资料中选择（${existing.size} 份）") {
-                existing.forEach { material ->
-                    StudyTextButton(enabled = vm.busy.isBlank(), onClick = {
+            // D5：有内容只走学习；D6：无内容显示联网搜索；D7：搜索入口不提供文件/拍照上传。
+            val hasContent = outline.isNotEmpty() || cards.isNotEmpty()
+            if (hasContent) {
+                Text("继续学习", style = MaterialTheme.typography.titleLarge)
+                val firstMaterialId = outline.firstNotNullOfOrNull { o ->
+                    o.materialIds.firstOrNull { id -> vm.data.materials.any { it.id == id } }
+                } ?: vm.data.materials.firstOrNull { it.courseId == TongjiCatalog.courseId && DailyLearning.topicId(it) == point.id }?.id
+                if (firstMaterialId != null) {
+                    StudyButton(enabled = vm.busy.isBlank(), onClick = {
                         selected = null
-                        vm.useMaterialForPoint(point, material.id)
-                    }) { Text(material.title) }
+                        vm.openLearningFlow(firstMaterialId, point.id)
+                    }) { Text("开始学习") }
+                }
+            } else {
+                Text("这个知识点还没有学习内容", style = MaterialTheme.typography.titleLarge)
+                StudyButton(enabled = vm.busy.isBlank(), onClick = { selected = null; vm.searchPoint(point) }) { Text("联网搜索这个知识点") }
+                StudyFold("使用已有资料",
+                    if (existing.isEmpty()) "没有可用的已有资料" else "从已有资料中选择（${existing.size} 份）") {
+                    existing.forEach { material ->
+                        StudyTextButton(enabled = vm.busy.isBlank(), onClick = {
+                            selected = null
+                            vm.useMaterialForPoint(point, material.id)
+                        }) { Text(material.title) }
+                    }
                 }
             }
         }

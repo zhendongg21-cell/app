@@ -53,6 +53,19 @@ data class KnowledgeCard(
     val created: Long = System.currentTimeMillis()
 )
 data class Event(val kind: String, val target: String, val at: Long = System.currentTimeMillis())
+
+/**
+ * F3–F5：复习时双方核对掌握程度后的处理记录。
+ * mastered=true 时只展示 simplified（简化的一段话，不显示原文）；
+ * mastered=false 时展示 expanded（在原文基础上的详细扩展，不越过"不代写"边界）。
+ * confirmedByUser 表示用户已确认该结论，AI 判定见 aiVerdict。
+ */
+data class ReviewSimplification(
+    val id: String = newId(), val courseId: String, val topicId: String,
+    val simplified: String = "", val expanded: String = "",
+    val mastered: Boolean = false, val aiVerdict: String = "",
+    val confirmedByUser: Boolean = false, val created: Long = System.currentTimeMillis()
+)
 data class StudyData(
     val courses: List<Course> = emptyList(), val materials: List<Material> = emptyList(),
     val cards: List<LearningCard> = emptyList(), val events: List<Event> = emptyList(),
@@ -66,7 +79,8 @@ data class StudyData(
     val spacedRepetition: List<KnowledgeSchedule> = emptyList(),
     val studyOutline: List<StudyOutline> = emptyList(),
     val learningIssues: List<LearningIssue> = emptyList(),
-    val topicProgress: List<TopicProgress> = emptyList()
+    val topicProgress: List<TopicProgress> = emptyList(),
+    val reviewSimplifications: List<ReviewSimplification> = emptyList()
 )
 data class AiSettings(
     val endpoint: String = "https://dashscope.aliyuncs.com/compatible-mode/v1",

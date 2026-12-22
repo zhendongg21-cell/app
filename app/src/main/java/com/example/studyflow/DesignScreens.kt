@@ -19,7 +19,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 
-internal val mainDestinations = setOf("学习", "我的课程", "资料", "资料收集", "统计", "我的")
+// A2/A3：底部三入口（学习=课程、首页、复习）为主目的地；“我的”在右上角菜单进入。
+internal val mainDestinations = setOf("学习", "我的课程", "复习", "资料", "资料收集", "统计", "我的")
 
 @Composable internal fun PageIntro(title: String, description: String) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -66,7 +67,11 @@ internal val mainDestinations = setOf("学习", "我的课程", "资料", "资�
             ProgressTile("已完成知识点", "${data.topicProgress.size}", Modifier.weight(1f))
             ProgressTile("还需练习", "${Evidence.pending(data.cards).size}", Modifier.weight(1f), true)
         } }
-        item { DesignLink("高等数学", "同济第七版 · 上册与下册", StudySymbol.Book) { vm.page = "我的课程" } }
+        // B1：原“高等数学”改为“课程”，点击进入二选一课程入口（B2/B3）。
+        item { DesignLink("课程", "收集资料，或直接使用 APP 课程目录", StudySymbol.Book) { vm.page = "课程入口" } }
+        // A5：首页明确的学习/复习入口，直达对应界面。
+        item { DesignLink("学习", "进入学习首页，开始今日任务", StudySymbol.Home) { vm.page = "学习" } }
+        item { DesignLink("复习", "核对知识点掌握情况，查看错题与复习计划", StudySymbol.Review) { vm.page = "复习" } }
         item { DesignLink("继续学习", recent?.knowledge?.ifBlank { recent.title } ?: "选择知识点开始学习", StudySymbol.Continue) {
             if (recent == null) {
                 vm.page = "我的课程"

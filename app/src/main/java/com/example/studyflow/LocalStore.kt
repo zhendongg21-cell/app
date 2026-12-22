@@ -30,6 +30,11 @@ object StateCodec {
         put("studyOutline", d.studyOutline.json(LearningStateCodec::outline))
         put("learningIssues", d.learningIssues.json(LearningStateCodec::issue))
         put("topicProgress", d.topicProgress.json(LearningStateCodec::progress))
+        put("reviewSimplifications", d.reviewSimplifications.json { s -> JSONObject()
+            .put("id", s.id).put("course", s.courseId).put("topicId", s.topicId)
+            .put("simplified", s.simplified).put("expanded", s.expanded)
+            .put("mastered", s.mastered).put("aiVerdict", s.aiVerdict)
+            .put("confirmedByUser", s.confirmedByUser).put("created", s.created) })
         put("courses", d.courses.json { JSONObject().put("id", it.id).put("name", it.name).put("chapter", it.chapter)
             .apply { if (it.seedVersion > 0) put("seedVersion", it.seedVersion) } })
         put("materials", d.materials.json { m -> JSONObject().apply {
@@ -97,6 +102,10 @@ object StateCodec {
             studyOutline = j.optJSONArray("studyOutline")?.readItems(LearningStateCodec::outline).orEmpty(),
             learningIssues = j.optJSONArray("learningIssues")?.readItems(LearningStateCodec::issue).orEmpty(),
             topicProgress = j.optJSONArray("topicProgress")?.readItems(LearningStateCodec::progress).orEmpty(),
+            reviewSimplifications = j.optJSONArray("reviewSimplifications")?.readItems { s -> ReviewSimplification(
+                s.getString("id"), s.getString("course"), s.optString("topicId"),
+                s.optString("simplified"), s.optString("expanded"), s.optBoolean("mastered"),
+                s.optString("aiVerdict"), s.optBoolean("confirmedByUser"), s.optLong("created")) }.orEmpty(),
             courses = j.getJSONArray("courses").readItems { Course(it.getString("id"), it.getString("name"), it.optString("chapter"), it.optInt("seedVersion")) },
             materials = j.getJSONArray("materials").readItems { m -> Material(
                 id = m.getString("id"), title = m.getString("title"), text = m.getString("text"), courseId = m.optString("course"),

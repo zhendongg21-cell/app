@@ -117,8 +117,10 @@ internal fun StudyStatusDetail(vm: StudyModel, courseId: String, kind: String, o
 
 /** 课程目录的根层：上册/下册 → 章。资料收集库与课程目录共用同一套层级。 */
 internal fun LazyListScope.catalogVolumeList(vm: StudyModel, onChapter: (String) -> Unit) {
+    // D2：仅目录模式下按用户勾选的章节范围过滤（为空表示全部）。
+    val scope = vm.selectedCatalogChapters
     for (volume in listOf("上册", "下册")) {
-        val group = TongjiCatalog.chapters.filter { it.volume == volume }
+        val group = TongjiCatalog.chapters.filter { it.volume == volume && (scope.isEmpty() || it.id in scope) }
         if (group.isEmpty()) continue
         item(key = "volume-$volume") { Text(volume, style = MaterialTheme.typography.titleLarge) }
         items(group, key = { it.id }) { item ->
@@ -143,7 +145,11 @@ internal fun CollectionScreen(vm: StudyModel, onOpenOriginal: (String) -> Unit) 
     var sectionId by rememberSaveable { mutableStateOf("") }
     var openedCardId by rememberSaveable { mutableStateOf("") }
     var selectedPoint by remember { mutableStateOf<CatalogPoint?>(null) }
+    // C5/C6/C7：新增资料后的“构建学习资料”入口 + 新旧知识点比对取舍。
+    var showBuild by remember { mutableStateOf(false) }
+    var compareMaterialId by remember { mutableStateOf("") }
     val courseId = TongjiCatalog.courseId
+    val pendingCards = vm.data.knowledgeCards.filter { !it.confirmed && it.courseId == courseId }
     val chapter = TongjiCatalog.chapters.firstOrNull { it.id == chapterId }
     val section = chapter?.sections?.firstOrNull { it.id == sectionId }
 
@@ -182,6 +188,18 @@ internal fun CollectionScreen(vm: StudyModel, onOpenOriginal: (String) -> Unit) 
                 }
             }
             item { StudyStatusCards(vm, courseId) { statusKind = it } }
+        // C5：新增资料（尚未构建为知识点）后显示“构建学习资料”入口。
+        val buildable = vm.data.materials.filter {
+            it.courseId == courseId && !it.archived && it.text.isNotBlank() &&
+                vm.data.knowledgeCards.none { card -> card.sourceMaterialId == it.id }
+        }
+        if (buildable.isNotEmpty()) {
+            item {
+                StudyOutlinedButton(onClick = { showBuild = true }) {
+                    Text("构建学习资料（${buildable.size} 份待归纳）")
+                }
+            }
+        }
             if (query.isNotBlank()) {
                 val matches = TongjiCatalog.points.filter { p ->
                     p.title.contains(query, true) || p.section.contains(query, true) || p.chapter.contains(query, true)
@@ -228,8 +246,63 @@ internal fun CollectionScreen(vm: StudyModel, onOpenOriginal: (String) -> Unit) 
             }
         }
     }
+    // C5：选择待构建的资料 → 点“收集完毕”直接在目录下构建知识点（C2），随后比对新旧（C6）。
+    if (showBuild) {
+        val buildable = vm.data.materials.filter {
+            it.courseId == courseId && !it.archived && it.text.isNotBlank() &&
+                vm.data.knowledgeCards.none { card -> card.sourceMaterialId == it.id }
+        }
+        AlertDialog(onDismissRequest = { showBuild = false }, title = { Text("构建学习资料") }, text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (buildable.isEmpty()) Text("没有待构建的资料。")
+                buildable.forEach { m ->
+                    StudyTextButton(onClick = {
+                        showBuild = false
+                        compareMaterialId = m.id
+                        vm.buildCardsFromMaterial(m.id)
+                    }) { Text(m.title) }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { showBuild = false }) { Text("关闭") } })
+    }
+    // C6/C7：比对新旧知识点，冲突项由用户选择保留新/旧或合并要点；无冲突已在 VM 直接归类。
+    LaunchedEffect(compareMaterialId, vm.knowledgeCardMatches) {
+        if (compareMaterialId.isNotBlank() && vm.knowledgeCardMatches.isEmpty() &&
+            vm.data.knowledgeCards.any { it.sourceMaterialId == compareMaterialId && it.confirmed }) {
+            compareMaterialId = ""
+        }
+    }
+    if (compareMaterialId.isNotBlank() && vm.knowledgeCardMatches.isNotEmpty()) {
+        AlertDialog(onDismissRequest = { }, title = { Text("新旧知识点比对") },
+            text = {
+                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("发现可能重复的知识点，请逐项取舍；相似项只保留一个。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    vm.knowledgeCardMatches.forEach { (newId, oldId) ->
+                        val fresh = vm.data.knowledgeCards.firstOrNull { it.id == newId }
+                        val old = vm.data.knowledgeCards.firstOrNull { it.id == oldId }
+                        ElevatedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("新：${fresh?.title.orEmpty()}", style = MaterialTheme.typography.titleSmall)
+                                Text("旧：${old?.title.orEmpty()}", style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    StudyTextButton(onClick = { vm.resolveKnowledgeCardMatch(newId, keepNew = true, merge = false) }) { Text("保留新") }
+                                    StudyTextButton(onClick = { vm.resolveKnowledgeCardMatch(newId, keepNew = false, merge = false) }) { Text("保留旧") }
+                                    StudyTextButton(onClick = { vm.resolveKnowledgeCardMatch(newId, keepNew = true, merge = true) }) { Text("合并") }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { vm.finishKnowledgeComparison(compareMaterialId); compareMaterialId = "" }) { Text("完成并归入目录") } },
+            dismissButton = null)
+    }
     selectedPoint?.let { point ->
-        val cards = vm.data.knowledgeCards.filter { it.suggestedTopicId == point.id || it.title == point.title }.sortedBy { it.order }
+        val cards = vm.data.knowledgeCards.filter { it.confirmed && (it.suggestedTopicId == point.id || it.title == point.title) }.sortedBy { it.order }
         val materials = vm.data.materials.filter { it.courseId == courseId && DailyLearning.topicId(it) == point.id && !it.archived }
         ModalBottomSheet(onDismissRequest = { selectedPoint = null }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),

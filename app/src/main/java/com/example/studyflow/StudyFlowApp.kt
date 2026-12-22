@@ -127,8 +127,9 @@ fun StudyFlowApp(vm: StudyModel) {
             containerColor = Color.Transparent,
             contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = { TopAppBar(title = { Text(when {
+                vm.page == "复习" -> "复习"
                 vm.page in reviewTabs -> "复习 · ${when (vm.page) { "错题本" -> "错题"; "掌握度" -> "学习进度"; "复习出题" -> "出题"; else -> "计划" }}"
-                vm.page == "入口" -> "StudyFlow"
+                vm.page == "入口" || vm.page == "课程入口" -> "StudyFlow"
                 vm.page == "学习" -> "StudyFlow"
                 vm.page == "我的课程" -> when (vm.catalogLevel) {
                     "chapter" -> "高等数学 · 章节"
@@ -168,7 +169,7 @@ fun StudyFlowApp(vm: StudyModel) {
                     if (vm.page == "学习") {
                         IconButton(onClick = { vm.page = "资料" }) { StudyIcon(StudySymbol.Search, "搜索错题和问题") }
                     }
-                    if (vm.page in mainDestinations || vm.page == "复习") {
+                    if (vm.page in mainDestinations) {
                         Box {
                             IconButton(onClick = { overflow = true }) { StudyIcon(StudySymbol.More, "更多选项") }
                             DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
@@ -183,19 +184,19 @@ fun StudyFlowApp(vm: StudyModel) {
             bottomBar = {
                 if (vm.loaded && !vm.fatal) {
                     NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = .97f), tonalElevation = 0.dp) {
-                        listOf("学习" to StudySymbol.Home, "我的课程" to StudySymbol.Book,
-                            "资料" to StudySymbol.Library, "统计" to StudySymbol.Chart, "我的" to StudySymbol.Person).forEach { (page, icon) ->
+                        // A2/A3：底部仅三个快捷入口——左“学习”（课程）、中“首页”、右“复习”；
+                        // “我的”隐藏到右上角菜单，“资料”改由首页入口进入。
+                        listOf("我的课程" to StudySymbol.Book, "学习" to StudySymbol.Home, "复习" to StudySymbol.Review).forEach { (page, icon) ->
                             val selected = vm.page == page ||
-                                (page == "资料" && vm.page in setOf("材料", "资料收集", "归纳进程")) ||
-                                (page == "我的课程" && vm.page in setOf("课程详情", "课程来源", "课程目录", "入口", "计划总览")) ||
-                                (page == "学习" && vm.page in setOf("复习", "复习记录") + reviewTabs) ||
-                                (page == "我的" && vm.page in setOf("设置", "模型设置", "记录", "历史记录"))
+                                (page == "我的课程" && vm.page in setOf("课程详情", "课程来源", "课程目录", "入口", "计划总览", "资料收集", "归纳进程", "资料")) ||
+                                (page == "学习" && vm.page in setOf("材料", "历史记录")) ||
+                                (page == "复习" && vm.page in setOf("复习记录") + reviewTabs)
                             NavigationBarItem(selected = selected,
                                 onClick = {
                                     if (page == "我的课程" && vm.page == "我的课程") vm.resetCourseCatalog()
                                     else vm.page = page
                                 }, icon = { StudyIcon(icon) }, label = {
-                                    Text(when (page) { "学习" -> "首页"; "我的课程" -> "学习"; "资料" -> "资料收集"; else -> page })
+                                    Text(when (page) { "我的课程" -> "学习"; "学习" -> "首页"; else -> "复习" })
                                 })
                         }
                     }
@@ -237,7 +238,19 @@ fun StudyFlowApp(vm: StudyModel) {
                         onSelf = { vm.catalogMode = "self"; vm.page = "课程目录" },
                         onCourses = { vm.page = "课程来源" }
                     )
-                    vm.page == "我的" -> MyScreen(vm, onSettings = { vm.page = "设置" }, onRecords = { vm.page = "记录" })
+                    // B2/B3：课程二选一入口。收集资料→现有采集流程；不收集资料→仅课程目录（D1）。
+                    vm.page == "课程入口" -> CourseEntryScreen(vm,
+                        onCollect = {
+                            draftCourse = ""; draftChapter = ""
+                            vm.returnToChapterAfterCapture = false; vm.captureKnowledge = ""; vm.wholeCourseCapture = false
+                            captureSheet = true
+                        },
+                        onCatalog = {
+                            vm.catalogMode = "local"; vm.catalogOnly = true
+                            vm.resetCourseCatalog(); vm.page = "我的课程"
+                        }
+                    )
+                    vm.page == "我的" -> MyScreen(vm, onSettings = { vm.page = "模型设置" })
                     vm.page == "设置" -> SettingsHubScreen(vm, onModel = { vm.page = "模型设置" })
                     vm.page == "模型设置" -> ModelSettingsScreen(vm, onTest = vm::testConnection)
                     vm.page == "资料收集" -> CollectionScreen(vm, onOpenOriginal = { vm.openOriginalProcess(it) })
@@ -390,6 +403,23 @@ fun StudyFlowApp(vm: StudyModel) {
     }
 }
 
+@Composable private fun CourseEntryScreen(vm: StudyModel, onCollect: () -> Unit, onCatalog: () -> Unit) {
+    Column(Modifier.widthIn(max = 720.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Spacer(Modifier.height(24.dp))
+        Text("课程", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+        Text("选择开始课程学习的方式", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        StudyInfoCard(Modifier.fillMaxWidth().heightIn(min = 116.dp), onClick = onCollect) {
+            Text("1. 收集资料", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("输入或导入自己的学习材料，构建知识点", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        StudyInfoCard(Modifier.fillMaxWidth().heightIn(min = 116.dp), onClick = onCatalog) {
+            Text("2. 不收集资料", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("只浏览 APP 全部课程目录并逐级学习", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable private fun CourseSourceScreen(vm: StudyModel) {
     LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -432,8 +462,17 @@ fun StudyFlowApp(vm: StudyModel) {
     }
 }
 
-@Composable private fun MyScreen(vm: StudyModel, onSettings: () -> Unit, onRecords: () -> Unit) {
+@Composable private fun MyScreen(vm: StudyModel, onSettings: () -> Unit) {
+    // G1/G2：我的页只保留三项——我的账号、API Key 构建、我的简介；其余设置/统计/记录
+    // 迁至右上角菜单与统计页，不再占用我的页。
     var editing by remember { mutableStateOf(false) }
+    var showAccount by remember { mutableStateOf(false) }
+    var showKey by remember { mutableStateOf(false) }
+    var endpoint by rememberSaveable(vm.settings.endpoint) { mutableStateOf(vm.settings.endpoint) }
+    var identifier by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
     LazyColumn(Modifier.widthIn(max = 720.dp).fillMaxSize(), contentPadding = PaddingValues(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
@@ -442,24 +481,54 @@ fun StudyFlowApp(vm: StudyModel) {
                 Text(vm.nickname.ifBlank { "我的学习" }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 if (vm.profileInfo.isNotBlank()) Text(vm.profileInfo, style = MaterialTheme.typography.bodyMedium)
                 else Text("保持好奇，按自己的节奏成长。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudyButton(onClick = { editing = true }) { Text("编辑资料") }
-                    StudyOutlinedButton(onClick = onSettings) { Text("设置") }
-                }
+                StudyButton(onClick = { editing = true }) { Text("编辑简介") }
             }
         }
-        item { DesignLink("学习记录与收起的资料", "回看学习过程和历史材料", StudySymbol.History, onRecords) }
-        item { DesignLink("学习统计", "查看课程积累与计划进度", StudySymbol.Chart) { vm.page = "统计" } }
-        item { DesignLink("本地数据管理", "查看历史材料、收起或删除资料", StudySymbol.Library) { vm.page = "历史记录" } }
-        item { DesignLink("设置与连接", "模型服务、学习提醒与隐私", StudySymbol.Settings, onSettings) }
+        item { DesignLink("我的账号", if (vm.account != null) "已连接账号，可同步学习数据" else "连接账号以同步资料与进度",
+            StudySymbol.Cloud) { showAccount = true } }
+        item { DesignLink("API Key 构建", if (vm.hasCustomKey) "已保存自定义密钥" else "配置服务地址与自定义密钥（留空用内置）",
+            StudySymbol.Settings) { showKey = true } }
     }
+    if (showAccount) AlertDialog(onDismissRequest = { showAccount = false }, title = { Text("我的账号") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (vm.account != null) {
+                Text("已连接账号：${vm.account?.identifier ?: "当前账号"}", style = MaterialTheme.typography.bodyMedium)
+                Text("学习资料与进度会自动同步。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedTextField(endpoint, { endpoint = it }, label = { Text("服务地址（HTTPS）") }, singleLine = true)
+            OutlinedTextField(identifier, { identifier = it.take(120) }, label = { Text("账号标识") }, singleLine = true)
+            OutlinedTextField(email, { email = it.take(160) }, label = { Text("邮箱（可选）") }, singleLine = true)
+            OutlinedTextField(password, { password = it }, label = { Text("密码") },
+                visualTransformation = PasswordVisualTransformation(), singleLine = true)
+            if (vm.busy.isNotBlank()) Text(vm.busy)
+        }
+    }, confirmButton = { TextButton(enabled = vm.busy.isBlank() && endpoint.isNotBlank() && identifier.isNotBlank() && password.isNotBlank(),
+        onClick = { vm.signIn(endpoint.trim(), identifier.trim(), password, email.trim().ifBlank { null }); showAccount = false }) { Text("连接") } },
+        dismissButton = { TextButton(onClick = { showAccount = false }) { Text("取消") } })
+    if (showKey) AlertDialog(onDismissRequest = { showKey = false }, title = { Text("API Key 构建") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("可自定义模型服务地址与密钥；留空则使用内置密钥。Coding Plan（sk-sp-）密钥不可用。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(endpoint, { endpoint = it }, label = { Text("服务地址（HTTPS）") }, singleLine = true)
+            OutlinedTextField(key, { key = it }, label = { Text(if (vm.hasCustomKey) "替换 API Key" else "自定义 API Key") },
+                visualTransformation = PasswordVisualTransformation(), singleLine = true)
+            Text(if (vm.hasCustomKey) "已使用自定义密钥（仅保存在本设备）" else "当前使用内置密钥。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudyTextButton(enabled = vm.busy.isBlank(), onClick = onSettings) { Text("更多模型设置") }
+                if (vm.hasCustomKey) StudyTextButton(enabled = vm.busy.isBlank(), onClick = vm::clearKey) { Text("移除密钥") }
+            }
+        }
+    }, confirmButton = { TextButton(enabled = vm.busy.isBlank(), onClick = {
+        vm.saveSettings(AiSettings(endpoint.trim(), vm.settings.textModel, vm.settings.visionModel), key.trim()); key = ""; showKey = false
+    }) { Text("保存") } }, dismissButton = { TextButton(onClick = { showKey = false }) { Text("取消") } })
     if (editing) {
         var name by remember(vm.nickname) { mutableStateOf(vm.nickname) }
         var info by remember(vm.profileInfo) { mutableStateOf(vm.profileInfo) }
-        AlertDialog(onDismissRequest = { editing = false }, title = { Text("个人资料") }, text = {
+        AlertDialog(onDismissRequest = { editing = false }, title = { Text("我的简介") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("昵称") }, singleLine = true)
-                OutlinedTextField(info, { info = it.take(240) }, label = { Text("个人信息") }, minLines = 2, maxLines = 4)
+                OutlinedTextField(info, { info = it.take(240) }, label = { Text("个人简介") }, minLines = 2, maxLines = 4)
             }
         }, confirmButton = { TextButton(onClick = { vm.saveProfile(name, info); editing = false }) { Text("保存") } },
             dismissButton = { TextButton(onClick = { editing = false }) { Text("取消") } })
